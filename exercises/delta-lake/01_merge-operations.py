@@ -282,6 +282,13 @@ print("Exercise 4 passed!")
 # TODO: Write your conditional MERGE
 
 # Your code here
+spark.sql(f"""
+    MERGE INTO db_code.merge_operations.merge_ex5_target t
+    USING db_code.merge_operations.merge_ex5_source s
+    ON t.order_id = s.order_id
+    WHEN matched and s.updated_at > t.updated_at THEN UPDATE SET *
+    WHEN not matched THEN INSERT *
+""")
 
 
 # COMMAND ----------
@@ -327,8 +334,14 @@ print("Exercise 5 passed!")
 
 # EXERCISE_KEY: merge_ex6
 # TODO: Write your MERGE with a DELETE clause
-
-# Your code here
+spark.sql(f"""
+    MERGE INTO {CATALOG}.{SCHEMA}.merge_ex6_target t
+    USING {CATALOG}.{SCHEMA}.merge_ex6_source s
+    ON t.order_id = s.order_id
+    when matched and s.status = 'cancelled' then delete
+    when matched then update set *
+    when not matched then insert *
+    """)
 
 
 # COMMAND ----------
@@ -369,10 +382,17 @@ print("Exercise 6 passed!")
 # COMMAND ----------
 
 # EXERCISE_KEY: merge_ex7
-# TODO: Write your multi-condition MERGE
-
-# Your code here
-
+spark.sql("""
+MERGE INTO db_code.merge_operations.merge_ex7_target AS target
+USING db_code.merge_operations.merge_ex7_source AS source
+ON target.order_id = source.order_id
+WHEN MATCHED AND source.status = 'cancelled' THEN
+  DELETE
+WHEN MATCHED AND source.updated_at > target.updated_at THEN
+  UPDATE SET *
+WHEN NOT MATCHED THEN
+  INSERT *
+""")
 
 # COMMAND ----------
 
@@ -439,10 +459,78 @@ print("Exercise 7 passed!")
 # COMMAND ----------
 
 # EXERCISE_KEY: merge_ex8
-# TODO: Write your SCD Type 2 MERGE
+spark.sql("""
+MERGE INTO db_code.merge_operations.merge_ex8_target AS target
+USING (
+    -- Nhánh 1: Khách hàng mới + Khách hàng có thay đổi -> INSERT phiên bản current mới
+    SELECT
+        NULL AS merge_key,
+        s.customer_id,
+        s.name,
+        s.email,
+        s.region,
+        s.tier
+    FROM db_code.merge_operations.merge_ex8_source AS s
+    LEFT JOIN db_code.merge_operations.merge_ex8_target AS t
+        ON s.customer_id = t.customer_id
+       AND t.is_current = true
+    WHERE t.customer_id IS NULL
+       OR ( --co it nhat 1 trong 4 thay doi 
+           s.name   IS DISTINCT FROM t.name
+        OR s.email  IS DISTINCT FROM t.email
+        OR s.region IS DISTINCT FROM t.region
+        OR s.tier   IS DISTINCT FROM t.tier
+       )
 
-# Your code here
+    UNION ALL
 
+    -- Nhánh 2: Chỉ các khách hàng có thay đổi -> UPDATE để đóng phiên bản cũ
+    SELECT
+        s.customer_id AS merge_key,
+        s.customer_id,
+        s.name,
+        s.email,
+        s.region,
+        s.tier
+    FROM db_code.merge_operations.merge_ex8_source AS s
+    INNER JOIN db_code.merge_operations.merge_ex8_target AS t
+        ON s.customer_id = t.customer_id
+       AND t.is_current = true
+    WHERE s.name   IS DISTINCT FROM t.name
+       OR s.email  IS DISTINCT FROM t.email
+       OR s.region IS DISTINCT FROM t.region
+       OR s.tier   IS DISTINCT FROM t.tier
+) AS staged
+ON target.customer_id = staged.merge_key
+AND target.is_current = true
+
+WHEN MATCHED THEN
+  UPDATE SET
+    target.is_current = false,
+    target.effective_end_date = CURRENT_DATE()
+
+WHEN NOT MATCHED THEN
+  INSERT (
+    customer_id,
+    name,
+    email,
+    region,
+    tier,
+    is_current,
+    effective_start_date,
+    effective_end_date
+  )
+  VALUES (
+    staged.customer_id,
+    staged.name,
+    staged.email,
+    staged.region,
+    staged.tier,
+    true,
+    CURRENT_DATE(),
+    DATE '9999-12-31'
+  )
+""")
 
 # COMMAND ----------
 
@@ -496,10 +584,13 @@ print("Idempotency: run your answer cell once more, then this cell. The same ass
 # COMMAND ----------
 
 # EXERCISE_KEY: merge_ex9
-# TODO: Write your MERGE with schema evolution
-
-# Your code here
-
+spark.sql("""
+MERGE WITH SCHEMA EVOLUTION INTO db_code.merge_operations.merge_ex9_target AS target
+USING db_code.merge_operations.merge_ex9_source AS source
+ON target.order_id = source.order_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *
+""")
 
 # COMMAND ----------
 
