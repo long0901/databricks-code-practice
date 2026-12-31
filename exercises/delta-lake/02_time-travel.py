@@ -1,5 +1,8 @@
 # Databricks notebook source
-# COMMAND ----------
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # Time Travel & Restore
 # MAGIC **Topic**: Delta Lake | **Exercises**: 7 | **Checkpoints**: 1 | **Total Time**: ~90 min
@@ -33,6 +36,7 @@
 # MAGIC %run ./setup/time-travel-setup
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC **Setup complete.** Every exercise table is in `db_code.time_travel`. Write your output tables there too, by full name (for example `db_code.time_travel.tt_ex1_result`). In Python cells, the variables `CATALOG` and `SCHEMA` hold `db_code` and `time_travel`. The base table (`orders`) is in `db_code.delta_lake`.
 # MAGIC
@@ -51,6 +55,7 @@
 # MAGIC **Note**: Auto compaction can add an `OPTIMIZE` version after an UPDATE or DELETE, so version numbers can shift. Version 0 is always the CREATE; never hardcode any other version number. Where you need a later version, the setup stores it in a variable: `TT_EX8_INSERT_V` in Exercise 8.
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 1: Query by Version Number
 # MAGIC **Difficulty**: Easy | **Time**: ~5 min
@@ -73,8 +78,11 @@
 # EXERCISE_KEY: tt_ex1
 # TODO: Query the table at version 0 and save to tt_ex1_result
 
-# Your code here
-
+spark.sql("""
+CREATE OR REPLACE TABLE db_code.time_travel.tt_ex1_result AS
+SELECT *
+FROM db_code.time_travel.tt_ex1_orders VERSION AS OF 0
+""")
 
 # COMMAND ----------
 
@@ -88,6 +96,7 @@ assert result.filter("order_id = 'ORD-005'").count() == 1, \
 print("Exercise 1 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 2: Query by Timestamp
 # MAGIC **Difficulty**: Easy | **Time**: ~10 min
@@ -114,6 +123,13 @@ print("Exercise 1 passed!")
 # TODO: Look up the UPDATE operation's timestamp via DESCRIBE HISTORY, then query with TIMESTAMP AS OF and save to tt_ex2_result
 
 # Your code here
+display(spark.sql("DESCRIBE HISTORY db_code.time_travel.tt_ex2_orders"))
+
+spark.sql("""
+CREATE OR REPLACE TABLE db_code.time_travel.tt_ex2_result AS
+SELECT *
+FROM db_code.time_travel.tt_ex2_orders TIMESTAMP AS OF '2026-12-28T09:15:40.857+00:00'
+""")
 
 
 # COMMAND ----------
@@ -130,6 +146,7 @@ assert result.filter("order_id = 'ORD-003'").select("amount").collect()[0][0] ==
 print("Exercise 2 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Checkpoint 3: DESCRIBE HISTORY
 # MAGIC **Time**: ~5 min
@@ -152,12 +169,19 @@ print("Exercise 2 passed!")
 
 # COMMAND ----------
 
+display(
+    spark.sql("DESCRIBE HISTORY db_code.time_travel.tt_ex3_orders")
+    .select("version", "timestamp", "operation", "operationParameters")
+)
+
+# COMMAND ----------
+
 # EXERCISE_KEY: tt_ex3
 # TODO: Run DESCRIBE HISTORY on tt_ex3_orders, then fill in what you observe
 
-total_versions = 0        # Replace: how many versions (rows) does the history show?
-latest_operation = ""     # Replace: the `operation` value of the highest version in DESCRIBE HISTORY
-num_dml_operations = 0    # Replace: how many history rows have an operation other than OPTIMIZE? (the CREATE TABLE AS SELECT row counts)
+total_versions = 6        # Replace: how many versions (rows) does the history show?
+latest_operation = "WRITE"     # Replace: the `operation` value of the highest version in DESCRIBE HISTORY
+num_dml_operations = 4    # Replace: how many history rows have an operation other than OPTIMIZE? (the CREATE TABLE AS SELECT row counts)
 
 spark.sql(f"""
     CREATE OR REPLACE TABLE {CATALOG}.{SCHEMA}.tt_ex3_history AS
@@ -181,6 +205,7 @@ assert row.num_dml_operations == TT_EX3_DML_COUNT, \
 print("Checkpoint 3 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 4: RESTORE to Previous Version
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -203,8 +228,9 @@ print("Checkpoint 3 passed!")
 # EXERCISE_KEY: tt_ex4
 # TODO: Restore the table to version 0
 
-# Your code here
-
+spark.sql("""
+RESTORE TABLE db_code.time_travel.tt_ex4_orders TO VERSION AS OF 0
+""")
 
 # COMMAND ----------
 
@@ -222,6 +248,7 @@ assert _ops[0] == "RESTORE", f"The latest change to tt_ex4_orders is {_ops[0]}, 
 print("Exercise 4 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 5: Diff Two Versions
 # MAGIC **Difficulty**: Medium | **Time**: ~15 min
@@ -253,8 +280,14 @@ print("Exercise 4 passed!")
 # EXERCISE_KEY: tt_ex5
 # TODO: Find order_ids that changed between version 0 and current
 
-# Your code here
-
+spark.sql(f"""
+          create or replace table db_code.time_travel.tt_ex5_changes as
+          with v0 as (SELECT * FROM db_code.time_travel.tt_ex5_orders VERSION AS OF 0),
+                current as (SELECT * FROM db_code.time_travel.tt_ex5_orders),
+                in_v0_not_curr as (select * from v0 except select * from current),
+                in_curr_not_v0 as (select * from current except select * from v0)
+            select order_id from in_v0_not_curr union select order_id from in_curr_not_v0
+          """)
 
 # COMMAND ----------
 
@@ -270,6 +303,7 @@ assert "ORD-101" in changed_ids, "ORD-101 was added and should be in changes"
 print("Exercise 5 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 6: Audit Trail
 # MAGIC **Difficulty**: Medium | **Time**: ~15 min
@@ -295,12 +329,35 @@ print("Exercise 5 passed!")
 
 # COMMAND ----------
 
+# # EXERCISE_KEY: tt_ex6
+# # Step 1: Find the bad order
+# bad_order_id = spark.sql(f"""
+#     SELECT order_id FROM db_code.time_travel.tt_ex6_orders WHERE amount > 1000
+# """).collect()[0][0]
+
+# (spark.sql(f"DESCRIBE HISTORY db_code.time_travel.tt_ex6_orders")).display()
+
+
+# COMMAND ----------
+
 # EXERCISE_KEY: tt_ex6
-# TODO: Find the version that introduced the order with amount > 1000, then fill in the values below
+# Step 1: Find the bad order
+bad_order_id = spark.sql(f"""
+    SELECT order_id FROM db_code.time_travel.tt_ex6_orders WHERE amount > 1000
+""").collect()[0][0]
+# Step 2: Check each version to find when it first appeared
+num_versions = spark.sql(f"DESCRIBE HISTORY db_code.time_travel.tt_ex6_orders").count()
+bad_version = None
+for v in range(num_versions):
+    count = spark.sql(f"""
+        SELECT COUNT(*) FROM db_code.time_travel.tt_ex6_orders VERSION AS OF {v}
+        WHERE order_id = '{bad_order_id}'
+    """).collect()[0][0]
+    if count > 0:
+        bad_version = v
+        break
 
-bad_version = 0        # Replace: the version number that introduced the fraudulent order
-bad_order_id = ""      # Replace: the order_id of the fraudulent order
-
+# Step 3: Save result
 spark.sql(f"""
     CREATE OR REPLACE TABLE {CATALOG}.{SCHEMA}.tt_ex6_audit AS
     SELECT CAST({bad_version} AS INT) AS bad_version, '{bad_order_id}' AS bad_order_id
@@ -322,6 +379,7 @@ assert row.bad_version == TT_EX6_BAD_VERSION, \
 print("Exercise 6 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 7: Selective Undo via MERGE + Time Travel
 # MAGIC **Difficulty**: Hard | **Time**: ~20 min
@@ -350,8 +408,13 @@ print("Exercise 6 passed!")
 # EXERCISE_KEY: tt_ex7
 # TODO: Use MERGE with time travel to selectively undo the bad update
 
-# Your code here
-
+spark.sql("""
+MERGE INTO db_code.time_travel.tt_ex7_orders AS target
+USING db_code.time_travel.tt_ex7_orders VERSION AS OF 0 AS source
+ON target.order_id = source.order_id
+WHEN MATCHED AND target.status = 'cancelled' AND source.status != 'cancelled' THEN
+  UPDATE SET *
+""")
 
 # COMMAND ----------
 
@@ -374,6 +437,7 @@ assert result.filter("order_id = 'ORD-001'").collect()[0].status == "shipped", \
 print("Exercise 7 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 8: Reproducible Reporting with Time Travel
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -405,8 +469,13 @@ print("Exercise 7 passed!")
 # EXERCISE_KEY: tt_ex8
 # TODO: Create the revenue report from the INSERT version (TT_EX8_INSERT_V)
 
-# Your code here
-
+spark.sql(f"""
+CREATE OR REPLACE TABLE db_code.time_travel.tt_ex8_report AS
+SELECT
+    COUNT(*) AS order_count,
+    CAST(SUM(amount) AS DOUBLE) AS total_amount
+FROM db_code.time_travel.tt_ex8_orders VERSION AS OF {TT_EX8_INSERT_V}
+""")
 
 # COMMAND ----------
 

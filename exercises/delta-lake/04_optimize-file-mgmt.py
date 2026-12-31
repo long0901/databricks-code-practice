@@ -1,5 +1,8 @@
 # Databricks notebook source
-# COMMAND ----------
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # OPTIMIZE & File Management
 # MAGIC **Topic**: Delta Lake | **Exercises**: 6 | **Checkpoints**: 2 | **Total Time**: ~55 min
@@ -33,6 +36,7 @@
 # MAGIC %run ./setup/optimize-file-mgmt-setup
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC **Setup complete.** Every exercise table is in `db_code.optimize_file_mgmt`. Write your output tables there too, by full name (for example `db_code.optimize_file_mgmt.opt_ex1_detail`). In Python cells, the variables `CATALOG` and `SCHEMA` hold `db_code` and `optimize_file_mgmt`. The base table (`orders`) is in `db_code.delta_lake`.
 # MAGIC
@@ -45,6 +49,7 @@
 # MAGIC - `opt_ex8_orders`: 20 rows written by 10 two-row INSERTs, then compacted by one `OPTIMIZE` in setup
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Checkpoint 1: Inspect File Count and Size
 # MAGIC **Time**: ~5 min
@@ -62,11 +67,16 @@
 
 # COMMAND ----------
 
+detail = spark.sql(f"DESCRIBE DETAIL {CATALOG}.{SCHEMA}.opt_ex1_orders")
+
+
+# COMMAND ----------
+
 # EXERCISE_KEY: opt_ex1
 # TODO: Run DESCRIBE DETAIL on opt_ex1_orders, then fill in what you observe
 
-num_files = 0      # Replace: numFiles from DESCRIBE DETAIL
-size_bytes = 0     # Replace: sizeInBytes from DESCRIBE DETAIL
+num_files = 10      # Replace: numFiles from DESCRIBE DETAIL
+size_bytes = 22977     # Replace: sizeInBytes from DESCRIBE DETAIL
 
 spark.sql(f"""
     CREATE OR REPLACE TABLE {CATALOG}.{SCHEMA}.opt_ex1_detail AS
@@ -85,6 +95,7 @@ assert result.size_bytes == actual.sizeInBytes, f"size_bytes should be the sizeI
 print("Checkpoint 1 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 2: Run OPTIMIZE to Compact Files
 # MAGIC **Difficulty**: Easy | **Time**: ~5 min
@@ -103,8 +114,7 @@ print("Checkpoint 1 passed!")
 # EXERCISE_KEY: opt_ex2
 # TODO: Run OPTIMIZE on opt_ex2_orders
 
-# Your code here
-
+spark.sql(f"OPTIMIZE {CATALOG}.{SCHEMA}.opt_ex2_orders")
 
 # COMMAND ----------
 
@@ -119,6 +129,7 @@ assert row_count == 20, f"opt_ex2_orders has {row_count} rows: OPTIMIZE must not
 print("Exercise 2 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 3: OPTIMIZE with ZORDER
 # MAGIC **Difficulty**: Easy | **Time**: ~5 min
@@ -140,7 +151,7 @@ print("Exercise 2 passed!")
 # EXERCISE_KEY: opt_ex3
 # TODO: Run OPTIMIZE with ZORDER BY on the customer_id column
 
-# Your code here
+result = spark.sql("OPTIMIZE db_code.optimize_file_mgmt.opt_ex3_orders ZORDER BY (customer_id)")
 
 
 # COMMAND ----------
@@ -160,6 +171,7 @@ assert "customer_id" in zorder_ops[0].operationParameters["zOrderBy"], \
 print("Exercise 3 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 4: Measure File Metrics Before and After OPTIMIZE
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -180,13 +192,22 @@ print("Exercise 3 passed!")
 
 # COMMAND ----------
 
+before_files = spark.sql(f"""
+          describe detail db_code.optimize_file_mgmt.opt_ex4_orders
+          """)
+before_files.select("numFiles").display()
+
+# COMMAND ----------
+
 # EXERCISE_KEY: opt_ex4
 # TODO: Read numFiles, run OPTIMIZE, read numFiles again
 
-before_files = 0  # Replace: numFiles of opt_ex4_orders before OPTIMIZE
+before_files = 10  # Replace: numFiles of opt_ex4_orders before OPTIMIZE
 # Write your OPTIMIZE statement here
-
-after_files = 0   # Replace: numFiles of opt_ex4_orders after OPTIMIZE
+spark.sql(f"""optimize db_code.optimize_file_mgmt.opt_ex4_orders
+          """)
+after_files = spark.sql(f"DESCRIBE DETAIL {CATALOG}.{SCHEMA}.opt_ex4_orders").select("numFiles").collect()[0][0]
+   # Replace: numFiles of opt_ex4_orders after OPTIMIZE
 
 spark.sql(f"""
     CREATE OR REPLACE TABLE {CATALOG}.{SCHEMA}.opt_ex4_comparison AS
@@ -210,6 +231,7 @@ assert row.after_files == detail.numFiles, f"after_files should be the current n
 print("Exercise 4 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 5: Set VACUUM Retention Period
 # MAGIC **Difficulty**: Easy | **Time**: ~5 min
@@ -227,9 +249,8 @@ print("Exercise 4 passed!")
 
 # EXERCISE_KEY: opt_ex5
 # TODO: Set VACUUM's retention on opt_ex5_orders to 720 hours
-
-# Your code here
-
+display(spark.sql(f"SHOW TBLPROPERTIES {CATALOG}.{SCHEMA}.opt_ex5_orders"))
+spark.sql(f"""alter table {CATALOG}.{SCHEMA}.opt_ex5_orders set tblproperties (delta.deletedFileRetentionDuration = '720 hours')""")
 
 # COMMAND ----------
 
@@ -244,6 +265,7 @@ assert retention_rows[0].value == "720 hours", \
 print("Exercise 5 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 6: Run VACUUM and Verify
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -266,7 +288,14 @@ print("Exercise 5 passed!")
 # EXERCISE_KEY: opt_ex6
 # TODO: Set retention to 0 hours, run VACUUM, restore retention
 
-# Your code here
+spark.sql("""
+          alter table db_code.optimize_file_mgmt.opt_ex6_orders 
+          set tblproperties ('delta.deletedFileRetentionDuration' = '0 hour')""")
+
+spark.sql(f"""vacuum {CATALOG}.{SCHEMA}.opt_ex6_orders""")
+spark.sql("""
+          alter table db_code.optimize_file_mgmt.opt_ex6_orders 
+          set tblproperties ('delta.deletedFileRetentionDuration' = '168 hours')""")
 
 
 # COMMAND ----------
@@ -283,6 +312,7 @@ assert ret and ret[0].value in ("168 hours", "interval 168 hours"), "Set delta.d
 print("Exercise 6 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Checkpoint 7: Table Health Report from DESCRIBE DETAIL
 # MAGIC **Time**: ~5 min
@@ -300,12 +330,23 @@ print("Exercise 6 passed!")
 
 # COMMAND ----------
 
+display(spark.sql(f"""DESCRIBE DETAIL {CATALOG}.{SCHEMA}.opt_ex7_orders"""))
+
+
+
+# COMMAND ----------
+
+rs = spark.sql(f"DESCRIBE DETAIL {CATALOG}.{SCHEMA}.opt_ex7_orders")
+display(rs.select("numFiles"))
+
+# COMMAND ----------
+
 # EXERCISE_KEY: opt_ex7
 # TODO: Run DESCRIBE DETAIL on opt_ex7_orders, then fill in what you observe
 
-table_name = ""        # Replace: the 'name' value from DESCRIBE DETAIL
-num_files = 0          # Replace: numFiles
-size_bytes = 0         # Replace: sizeInBytes
+table_name = "db_code.optimize_file_mgmt.opt_ex7_orders"        # Replace: the 'name' value from DESCRIBE DETAIL
+num_files = 1          # Replace: numFiles
+size_bytes = 2402         # Replace: sizeInBytes
 
 spark.sql(f"""
     CREATE OR REPLACE TABLE {CATALOG}.{SCHEMA}.opt_ex7_report AS
@@ -327,6 +368,7 @@ assert row.size_bytes == actual.sizeInBytes, f"size_bytes should be the sizeInBy
 print("Checkpoint 7 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 8: Analyze OPTIMIZE History
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -346,17 +388,24 @@ print("Checkpoint 7 passed!")
 # COMMAND ----------
 
 # EXERCISE_KEY: opt_ex8
-# TODO: Run DESCRIBE HISTORY, find the OPTIMIZE row, read operationMetrics, fill in values
+# Run DESCRIBE HISTORY and read the OPTIMIZE row's operationMetrics
+hist = (
+    spark.sql(f"DESCRIBE HISTORY {CATALOG}.{SCHEMA}.opt_ex8_orders")
+    .filter("operation = 'OPTIMIZE'")
+    .orderBy("version", ascending=False)
+    .select("version", "operationMetrics")
+    .collect()[0]
+)
 
-version = 0            # Replace: version number of the OPTIMIZE operation
-files_added = "0"      # Replace: operationMetrics['numAddedFiles']
-files_removed = "0"    # Replace: operationMetrics['numRemovedFiles']
+version = hist.version
+files_added = int(hist.operationMetrics["numAddedFiles"])
+files_removed = int(hist.operationMetrics["numRemovedFiles"])
 
 spark.sql(f"""
     CREATE OR REPLACE TABLE {CATALOG}.{SCHEMA}.opt_ex8_analysis AS
     SELECT CAST({version} AS LONG) AS version,
-           '{files_added}' AS files_added,
-           '{files_removed}' AS files_removed
+           CAST({files_added} AS INT) AS files_added,
+           CAST({files_removed} AS INT) AS files_removed
 """)
 
 # COMMAND ----------

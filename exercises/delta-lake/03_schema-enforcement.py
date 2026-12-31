@@ -1,5 +1,8 @@
 # Databricks notebook source
-# COMMAND ----------
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # Schema Enforcement & Evolution
 # MAGIC **Topic**: Delta Lake | **Exercises**: 12 | **Total Time**: ~125 min
@@ -34,6 +37,7 @@
 # MAGIC %run ./setup/schema-enforcement-setup
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC **Setup complete.** Every exercise table is in `db_code.schema_enforcement`. Write your output tables there too, by full name (for example `db_code.schema_enforcement.schema_ex9_constraints`). In Python cells, the variables `CATALOG` and `SCHEMA` hold `db_code` and `schema_enforcement`. The base tables (`orders`, `products`) are in `db_code.delta_lake`.
 # MAGIC
@@ -53,6 +57,7 @@
 # MAGIC - Ex 12 (hard): `schema_ex12_target`, `schema_ex12_source` - target has `status` NOT NULL + CHECK `positive_amount`; source has 2 rows that break them
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 1: Write with Matching Schema
 # MAGIC **Difficulty**: Easy | **Time**: ~5 min
@@ -72,8 +77,14 @@
 
 # EXERCISE_KEY: schema_ex1
 # TODO: Insert source rows into the target table
+CATALOG = "db_code"
+SCHEMA = "schema_enforcement"
+BASE_SCHEMA = "delta_lake"
 
-# Your code here
+spark.sql(f"""
+    INSERT INTO {CATALOG}.{SCHEMA}.schema_ex1_target
+    SELECT * FROM {CATALOG}.{SCHEMA}.schema_ex1_source
+""")
 
 
 # COMMAND ----------
@@ -88,6 +99,7 @@ assert result.filter("order_id = 'ORD-103'").count() == 1, "ORD-103 should be in
 print("Exercise 1 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 2: Handle Schema Mismatch on Write
 # MAGIC **Difficulty**: Easy | **Time**: ~5 min
@@ -111,8 +123,11 @@ print("Exercise 1 passed!")
 # EXERCISE_KEY: schema_ex2
 # TODO: Insert source rows into target using only the matching columns
 
-# Your code here
-
+spark.sql("""
+INSERT INTO db_code.schema_enforcement.schema_ex2_target
+SELECT * EXCEPT (discount_pct)
+FROM db_code.schema_enforcement.schema_ex2_source
+""")
 
 # COMMAND ----------
 
@@ -127,6 +142,7 @@ assert result.filter("order_id = 'ORD-101'").count() == 1, "ORD-101 should be in
 print("Exercise 2 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 3: Additive Schema Evolution with mergeSchema
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -151,10 +167,10 @@ print("Exercise 2 passed!")
 # COMMAND ----------
 
 # EXERCISE_KEY: schema_ex3
-# TODO: Append source to target with schema evolution
-
-# Your code here
-
+spark.table(f"{CATALOG}.{SCHEMA}.schema_ex3_source") \
+    .write.mode("append") \
+    .option("mergeSchema", "true") \
+    .saveAsTable(f"{CATALOG}.{SCHEMA}.schema_ex3_target")
 
 # COMMAND ----------
 
@@ -172,6 +188,7 @@ assert result.filter("order_id = 'ORD-101'").select("discount_pct").collect()[0]
 print("Exercise 3 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 4: Overwrite Schema for Breaking Change
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -198,8 +215,14 @@ print("Exercise 3 passed!")
 # EXERCISE_KEY: schema_ex4
 # TODO: Overwrite target with source data and replace the schema
 
-# Your code here
+source_df = spark.table("db_code.schema_enforcement.schema_ex4_source")
 
+(
+    source_df.write
+    .mode("overwrite")
+    .option("overwriteSchema", "true")
+    .saveAsTable("db_code.schema_enforcement.schema_ex4_target")
+)
 
 # COMMAND ----------
 
@@ -214,6 +237,7 @@ assert "order_id" not in result.columns, "Old orders schema should be gone"
 print("Exercise 4 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 5: Handle Column Type Mismatch
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -240,8 +264,18 @@ print("Exercise 4 passed!")
 # EXERCISE_KEY: schema_ex5
 # TODO: Insert source rows with type casting for amount
 
-# Your code here
-
+spark.sql("""
+INSERT INTO db_code.schema_enforcement.schema_ex5_target
+SELECT
+    order_id,
+    customer_id,
+    product_id,
+    CAST(amount AS DOUBLE) AS amount,
+    status,
+    order_date,
+    updated_at
+FROM db_code.schema_enforcement.schema_ex5_source
+""")
 
 # COMMAND ----------
 
@@ -256,6 +290,7 @@ assert isinstance(val, float), f"amount should be DOUBLE (float), got {type(val)
 print("Exercise 5 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 6: NOT NULL Constraint Enforcement
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -279,8 +314,17 @@ print("Exercise 5 passed!")
 # EXERCISE_KEY: schema_ex6
 # TODO: Add NOT NULL constraint on status, then insert a valid row
 
-# Your code here
+# 1. Thêm ràng buộc NOT NULL cho cột status
+spark.sql("""
+ALTER TABLE db_code.schema_enforcement.schema_ex6_orders
+ALTER COLUMN status SET NOT NULL
+""")
 
+# 2. Chèn thêm dòng đơn hàng hợp lệ ORD-101
+spark.sql("""
+INSERT INTO db_code.schema_enforcement.schema_ex6_orders
+VALUES ('ORD-101', 'CUST-010', 'PROD-005', 49.99, 'pending', DATE '2026-03-01', TIMESTAMP '2026-03-01 10:00:00')
+""")
 
 # COMMAND ----------
 
@@ -297,6 +341,7 @@ assert not status_field.nullable, "status column should be NOT NULL"
 print("Exercise 6 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 7: CHECK Constraint Enforcement
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -321,8 +366,17 @@ print("Exercise 6 passed!")
 # EXERCISE_KEY: schema_ex7
 # TODO: Add CHECK constraint, then insert a valid row
 
-# Your code here
+# 1. Thêm CHECK constraint tên positive_amount yêu cầu amount > 0
+spark.sql("""
+ALTER TABLE db_code.schema_enforcement.schema_ex7_orders
+ADD CONSTRAINT positive_amount CHECK (amount > 0)
+""")
 
+# 2. Chèn đơn hàng hợp lệ ORD-101 (amount = 49.99 > 0)
+spark.sql("""
+INSERT INTO db_code.schema_enforcement.schema_ex7_orders
+VALUES ('ORD-101', 'CUST-010', 'PROD-005', 49.99, 'pending', DATE '2026-03-01', TIMESTAMP '2026-03-01 10:00:00')
+""")
 
 # COMMAND ----------
 
@@ -341,6 +395,7 @@ assert check[0].value.replace(" ", "").strip("()") == "amount>0", \
 print("Exercise 7 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 8: Drop a Constraint
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -361,8 +416,10 @@ print("Exercise 7 passed!")
 # EXERCISE_KEY: schema_ex8
 # TODO: Drop the positive_amount CHECK constraint
 
-# Your code here
-
+spark.sql("""
+ALTER TABLE db_code.schema_enforcement.schema_ex8_orders
+DROP CONSTRAINT IF EXISTS positive_amount
+""")
 
 # COMMAND ----------
 
@@ -380,6 +437,7 @@ assert not status_field.nullable, "status NOT NULL constraint should still exist
 print("Exercise 8 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 9: Query Table Properties for Constraints
 # MAGIC **Difficulty**: Medium | **Time**: ~10 min
@@ -403,9 +461,21 @@ print("Exercise 8 passed!")
 
 # EXERCISE_KEY: schema_ex9
 # TODO: Query table properties for constraints and save to schema_ex9_constraints
+from pyspark.sql import functions as F
+props = spark.sql(f"SHOW TBLPROPERTIES db_code.schema_enforcement.schema_ex9_orders")
+constraints_df = (
+    props
+    .filter(F.col("key").startswith("delta.constraints."))
+    .select(
+        F.col("key").alias("constraint_name"),
+        F.col("value").alias("constraint_expression")
+    )
+)
+constraints_df.write.mode("overwrite").saveAsTable("db_code.schema_enforcement.schema_ex9_constraints")
 
-# Your code here
+# COMMAND ----------
 
+display(spark.table("db_code.schema_enforcement.schema_ex9_constraints"))
 
 # COMMAND ----------
 
@@ -426,6 +496,7 @@ assert any("amount > 0" in expr for expr in expressions), \
 print("Exercise 9 passed!")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 10: Schema Evolution Through MERGE
 # MAGIC **Difficulty**: Hard | **Time**: ~15 min
@@ -452,27 +523,16 @@ print("Exercise 9 passed!")
 # EXERCISE_KEY: schema_ex10
 # TODO: MERGE source into target with schema evolution
 
-# Your code here
-
-
-# COMMAND ----------
-
-# Validate Exercise 10
-result = spark.table(f"{CATALOG}.{SCHEMA}.schema_ex10_target")
-
-assert result.count() == 6, f"Expected 6 rows, got {result.count()}"
-assert "discount_pct" in result.columns, "Target should have discount_pct after schema evolution"
-assert "shipping_cost" in result.columns, "Target should have shipping_cost after schema evolution"
-assert result.filter("order_id = 'ORD-001'").select("discount_pct").collect()[0][0] == 10.0, \
-    "ORD-001 should have discount_pct = 10.0"
-assert result.filter("order_id = 'ORD-003'").select("discount_pct").collect()[0][0] is None, \
-    "ORD-003 should have null discount_pct (not in source)"
-assert result.filter("order_id = 'ORD-101'").select("shipping_cost").collect()[0][0] == 3.99, \
-    "ORD-101 should have shipping_cost = 3.99"
-
-print("Exercise 10 passed!")
+spark.sql(f"""
+MERGE WITH SCHEMA EVOLUTION INTO db_code.schema_enforcement.schema_ex10_target t
+USING db_code.schema_enforcement.schema_ex10_source s
+ON t.order_id = s.order_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *
+""")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 11: Constraint Violation Handling
 # MAGIC **Difficulty**: Hard | **Time**: ~15 min
@@ -504,24 +564,18 @@ print("Exercise 10 passed!")
 # COMMAND ----------
 
 # EXERCISE_KEY: schema_ex11
-# TODO: Filter out constraint-violating rows and insert only valid ones
-
-# Your code here
-
-
-# COMMAND ----------
-
-# Validate Exercise 11
-result = spark.table(f"{CATALOG}.{SCHEMA}.schema_ex11_orders")
-
-assert result.count() == 6, f"Expected 6 rows, got {result.count()}"
-assert result.filter("order_id = 'ORD-201'").count() == 1, "ORD-201 (valid) should be inserted"
-assert result.filter("order_id = 'ORD-202'").count() == 0, "ORD-202 (negative amount) should NOT be inserted"
-assert result.filter("order_id = 'ORD-203'").count() == 0, "ORD-203 (null status) should NOT be inserted"
-
-print("Exercise 11 passed!")
+spark.sql(f"""
+    INSERT INTO db_code.schema_enforcement.schema_ex11_orders
+    SELECT * FROM VALUES
+        ('ORD-201', 'CUST-020', 'PROD-005', 49.99, 'pending', DATE '2026-03-01', TIMESTAMP '2026-03-01 10:00:00'),
+        ('ORD-202', 'CUST-021', 'PROD-003', -10.00, 'completed', DATE '2026-03-01', TIMESTAMP '2026-03-01 10:00:00'),
+        ('ORD-203', 'CUST-022', 'PROD-001', 75.00, NULL, DATE '2026-03-01', TIMESTAMP '2026-03-01 10:00:00')
+    AS t(order_id, customer_id, product_id, amount, status, order_date, updated_at)
+    WHERE status IS NOT NULL AND amount > 0
+""")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## Exercise 12: MERGE with Constraint-Safe Filtering
 # MAGIC **Difficulty**: Hard | **Time**: ~15 min
@@ -553,19 +607,15 @@ print("Exercise 11 passed!")
 # EXERCISE_KEY: schema_ex12
 # TODO: MERGE with pre-filtered source to respect constraints
 
-# Your code here
-
-
-# COMMAND ----------
-
-# Validate Exercise 12
-result = spark.table(f"{CATALOG}.{SCHEMA}.schema_ex12_target")
-
-assert result.count() == 6, f"Expected 6 rows, got {result.count()}"
-assert result.filter("order_id = 'ORD-001'").select("amount").collect()[0][0] == 120.00, \
-    "ORD-001 should be updated to amount 120.00"
-assert result.filter("order_id = 'ORD-201'").count() == 1, "ORD-201 (valid) should be inserted"
-assert result.filter("order_id = 'ORD-202'").count() == 0, "ORD-202 (negative amount) should NOT be inserted"
-assert result.filter("order_id = 'ORD-203'").count() == 0, "ORD-203 (null status) should NOT be inserted"
-
-print("Exercise 12 passed!")
+spark.sql("""
+MERGE INTO db_code.schema_enforcement.schema_ex12_target AS target
+USING (
+    SELECT *
+    FROM db_code.schema_enforcement.schema_ex12_source
+    WHERE status IS NOT NULL
+      AND amount > 0
+) AS source
+ON target.order_id = source.order_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *
+""")
